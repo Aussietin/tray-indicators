@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tray_indicator import Indicator, State, GREEN, AMBER, RED
 
 VAULT     = Path(r"C:\Users\AustinCrozier\Dev\ProjectVault")
-POLL      = 120
+POLL      = 900          # 15 min: each git status leaks ~3 kernel tokens on LT2504 (11 Dec 2026)
 FETCH     = 1800
 STALE_H   = 24
 NO_WINDOW = 0x08000000

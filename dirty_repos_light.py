@@ -21,7 +21,7 @@ from tray_indicator import Indicator, State, GREEN, AMBER, RED, GREY
 
 SCAN_DIRS = [Path(r"C:\Users\AustinCrozier\Dev")]
 MAX_DEPTH = 3
-POLL      = 60
+POLL      = 900          # 15 min: each git status leaks ~3 kernel tokens on LT2504 (11 Dec 2026)
 RESCAN    = 600          # rediscover repos every 10 min, not every poll
 SKIP_DIRS = {"node_modules"}
 NO_WINDOW = 0x08000000
