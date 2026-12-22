@@ -36,6 +36,19 @@ RED   = (244, 67, 54, 255)
 GREY  = (120, 120, 120, 255)
 BLUE  = (33, 150, 243, 255)
 
+# Windows' NOTIFYICONDATAW buffers, less the terminating null. pystray passes text
+# through unclipped and ctypes raises ValueError when it doesn't fit.
+MAX_TOOLTIP     = 127
+MAX_TOAST       = 255
+MAX_TOAST_TITLE = 63
+
+
+def clip(text, limit):
+    """Cut text to `limit` UTF-16 units, which is how Windows counts (an emoji is two)."""
+    if len(text.encode("utf-16-le", "replace")) <= limit * 2:
+        return text
+    return text.encode("utf-16-le", "replace")[:(limit - 3) * 2].decode("utf-16-le", "ignore") + "..."
+
 
 @dataclass
 class State:
@@ -164,27 +177,42 @@ class Indicator:
     def _apply(self, icon, state):
         self._state = state
         icon.icon = _build_icon(state, self.font_path, self.shape)
-        icon.title = state.tooltip or self.name
+        icon.title = clip(state.tooltip or self.name, MAX_TOOLTIP)
         icon.update_menu()
         if state.notify and state.notify != self._last_notify:
             self._last_notify = state.notify
             title, message = state.notify
-            icon.notify(message, title)
+            icon.notify(clip(message, MAX_TOAST), clip(title, MAX_TOAST_TITLE))
         elif not state.notify:
             self._last_notify = None
 
     def _refresh(self, icon):
-        self._apply(icon, self._safe_poll())
+        """Poll once and show the result. Never raises: this runs in the poll thread,
+        and an exception there would leave the last icon on screen for good."""
+        try:
+            self._apply(icon, self._safe_poll())
+        except Exception as e:
+            try:
+                self._apply(icon, State(text="!", color=RED,
+                                        tooltip="{} - display error: {}".format(self.name, e),
+                                        menu_label="Display error: {}".format(e)))
+            except Exception:
+                pass                                 # the next poll tries again
 
     def _loop(self, icon):
         while True:
+            self._refresh(icon)
             time.sleep(self.poll_seconds)
-            self._apply(icon, self._safe_poll())
+
+    def _start(self, icon):
+        # Runs once the icon exists, so a slow first poll shows "..." rather than nothing,
+        # and a toast from the first poll is delivered.
+        icon.visible = True
+        threading.Thread(target=self._loop, args=(icon,), daemon=True).start()
 
     def run(self):
-        self._state = self._safe_poll()
         icon = pystray.Icon(self.name, _build_icon(self._state, self.font_path, self.shape),
-                            self._state.tooltip or self.name)
+                            clip(self._state.tooltip, MAX_TOOLTIP))
 
         items = [
             pystray.MenuItem(lambda _: self._state.menu_label or self.name,
@@ -202,6 +230,4 @@ class Indicator:
             pystray.MenuItem("Quit",        lambda i, _: i.stop()),
         ]
         icon.menu = pystray.Menu(*items)
-
-        threading.Thread(target=self._loop, args=(icon,), daemon=True).start()
-        icon.run()
+        icon.run(self._start)
