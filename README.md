@@ -35,17 +35,18 @@ square, diamond, hexagon, house) so several similar-coloured lights stay
 distinguishable at real tray size (~20px), where colour and text alone
 aren't enough. The harness fires a toast once per state change and
 de-dupes until the state changes again; a `poll()` that raises is rendered
-as a red `!` rather than crashing the tray.
+as a red `!` rather than crashing the tray. Tooltips and toasts are cut to
+Windows' length limits.
 
 ## Included lights
 
 | Light | Watches | Shape |
 |---|---|---|
 | `vault_git_light.py` | the vault's main git checkout: stuck rebase/merge, detached HEAD, behind origin, uncommitted or unpushed work | square |
-| `dirty_repos_light.py` | git repos under a configured dir with uncommitted / unpushed work | circle |
+| `dirty_repos_light.py` | git repos under a configured dir with uncommitted files, stashes or unpushed commits. Red when something has sat for 1 to 7 days, amber when it is newer or long parked, `?` when a repo can't be read | circle |
 | `homestead_light.py` | the self-hosted household-ops service: overdue / soon-due tasks, reachability | house |
-| `machine_health_light.py` | kernel paged pool + access-token count (leak watch), commit charge, C: free; logs a sample each poll | diamond |
-| `usage_light.py` | Claude Max weekly usage pace: tokens from local transcripts vs elapsed week (amber if projected to cap before the Tuesday reset) | card |
+| `machine_health_light.py` | kernel paged pool + access-token count (leak watch), commit charge, C: free; logs a sample with the five largest pool tags each poll. Toasts each problem at most once per 12 hours | diamond |
+| `usage_light.py` | Claude Max weekly usage pace: the last live reading plus this PC's tokens since. Grey `?` once the reading is over 24 hours old, because the limit is account-wide and local transcripts can't measure it | card |
 | `clockon_light.py` | whether a `clockon` time-tracking timer is running. Retired from startup 2026-11-05 (unused since July) | hexagon |
 
 `vault_sync.py` (Google Drive vault sync) was removed 2026-11-05: the vault moved to git, and it was watching a
@@ -68,6 +69,13 @@ pythonw tray_indicator.py               # a single light
 `start-trays.vbs` launches the configured lights silently via
 `pythonw` (no console windows) — edit its `base` / `pyw` paths, then
 double-click it or drop a shortcut in `shell:startup` to run on login.
+
+## Test
+
+```
+pip install pytest
+pytest -q
+```
 
 ## License
 
