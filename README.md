@@ -43,7 +43,7 @@ Windows' length limits.
 | Light | Watches | Shape |
 |---|---|---|
 | `vault_git_light.py` | the vault's main git checkout: stuck rebase/merge, detached HEAD, behind origin, uncommitted or unpushed work | square |
-| `dirty_repos_light.py` | git repos under a configured dir with uncommitted files, stashes or unpushed commits. Red when something has sat for 1 to 7 days, amber when it is newer or long parked, `?` when a repo can't be read | circle |
+| `dirty_repos_light.py` | git repos under a configured dir with uncommitted files, stashes or unpushed commits. A branch is as old as its oldest unpushed commit. Red when something has sat for over 24 hours, amber when it is newer or parked (untouched for 7 days, or its upstream was deleted), `?` when a repo can't be read. New commits on a branch with no upstream can take a day to show | circle |
 | `homestead_light.py` | the self-hosted household-ops service: overdue / soon-due tasks, reachability | house |
 | `machine_health_light.py` | kernel paged pool + access-token count (leak watch), commit charge, C: free; logs a sample with the five largest pool tags each poll. Toasts each problem at most once per 12 hours | diamond |
 | `usage_light.py` | Claude Max weekly usage pace: the last live reading plus this PC's tokens since. Grey `?` once the reading is over 24 hours old, because the limit is account-wide and local transcripts can't measure it | card |
