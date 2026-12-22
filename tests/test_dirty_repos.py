@@ -36,8 +36,9 @@ def dev(tmp_path):
 
 
 def ages(repo, now=None):
+    """Age of the oldest part of each piece of work."""
     now = now or time.time()
-    return [now - t for t in d.work_times(repo, now)]
+    return [now - oldest for oldest, _ in d.work_times(repo, now)]
 
 
 def test_pushed_repo_is_clean(dev):
@@ -73,10 +74,97 @@ def test_each_kind_of_uncommitted_change_is_aged(dev):
 def test_ahead_counts_and_behind_does_not(dev):
     (dev / "a.txt").write_text("2")
     run(dev, "commit", "-qam", "two")
-    d._branch_cache[dev] = (time.time(), [])            # only `git status` can see it
+    d._branch_cache[dev] = (time.time() - HOUR, {})     # only `git status` can see it
     assert len(ages(dev)) == 1
     run(dev, "push", "-q")
     run(dev, "reset", "-q", "--hard", "HEAD~1")
+    assert ages(dev) == []
+
+
+def light(repo, now=None):
+    now = now or time.time()
+    return d.summarise([("repo", d.work_times(repo, now))], now)
+
+
+def commit(repo, days_ago, now=None):
+    run(repo, "commit", "-qm", "c", "--allow-empty", when=(now or time.time()) - days_ago * DAY)
+
+
+@pytest.mark.parametrize("branch", ["main", "no-upstream"])
+def test_unpushed_work_is_aged_from_its_oldest_commit(dev, branch):
+    if branch != "main":
+        run(dev, "checkout", "-qb", branch)
+    commit(dev, 3)
+    commit(dev, 0)
+    s = light(dev)
+    assert s.color == RED and "1 with work (1 over 24h)" in s.tooltip
+
+
+def test_branch_worked_on_for_weeks_and_never_pushed_is_red(dev):
+    commit(dev, 20)
+    commit(dev, 0)
+    assert light(dev).color == RED
+
+
+def test_live_branch_on_top_of_one_whose_upstream_was_deleted_is_red(dev):
+    run(dev, "checkout", "-qb", "merged-pr")
+    commit(dev, 3)
+    run(dev, "push", "-qu", "origin", "merged-pr")
+    run(dev, "push", "-q", "origin", "--delete", "merged-pr")
+    run(dev, "checkout", "-qb", "next")
+    commit(dev, 0)
+    assert light(dev).color == RED
+
+
+def test_new_stash_does_not_hide_an_old_one(dev):
+    for days in (3, 0):
+        (dev / "a.txt").write_text("stash %d" % days)
+        run(dev, "stash", when=time.time() - days * DAY)
+    s = light(dev)
+    assert s.color == RED and "1 over 24h" in s.tooltip
+
+
+def touch_reflog(repo, when, branch="main"):
+    os.utime(repo / ".git" / "logs" / "refs" / "heads" / branch, (when, when))
+
+
+def test_first_ahead_time_is_kept_between_daily_looks(dev, monkeypatch):
+    start = time.time()
+    assert d.work_times(dev, start) == []               # the daily look: clean
+    calls = count_calls(monkeypatch)
+    monkeypatch.setattr(d, "BRANCH_CHECK_H", 1000)      # hold off the next look
+    for hours in (1, 20, 30):
+        commit(dev, 0)
+        touch_reflog(dev, start + hours * HOUR)
+        s = light(dev, start + hours * HOUR + 60)
+    assert s.color == RED and len(calls) == 3
+
+
+@pytest.mark.parametrize("event", ["push", "fetch", "reset"])
+def test_ahead_branch_after_a_push_fetch_or_reset_between_looks(dev, tmp_path, monkeypatch, event):
+    commit(dev, 3)
+    assert [round(a / DAY) for a in ages(dev)] == [3]
+    calls = count_calls(monkeypatch)
+    time.sleep(0.05)
+    if event == "push":                                 # the old commit is safe, today's is not
+        run(dev, "push", "-q")
+        commit(dev, 0)
+    elif event == "fetch":                              # someone else pushed; ours is still 3 days old
+        run(tmp_path, "clone", "-q", "remote.git", "other")
+        commit(tmp_path / "other", 0)
+        run(tmp_path / "other", "push", "-q")
+        run(dev, "fetch", "-q")
+    else:
+        run(dev, "reset", "-q", "--hard", "origin/main")
+    calls.clear()
+    assert [round(a / DAY) for a in ages(dev)] == {"push": [0], "fetch": [3], "reset": []}[event]
+    assert len(calls) == 1
+
+
+def test_branch_pushed_under_another_name_than_its_upstream_is_clean(dev):
+    run(dev, "checkout", "-qb", "feature", "--track", "origin/main")
+    commit(dev, 3)
+    run(dev, "push", "-q", "origin", "feature")
     assert ages(dev) == []
 
 
@@ -99,7 +187,8 @@ def test_linked_worktrees_are_skipped_but_a_separate_git_dir_is_not(dev, tmp_pat
 
 def count_calls(monkeypatch):
     calls, real = [], d.subprocess.run
-    monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or real(cmd, **kw))
+    monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: (
+        calls.append(cmd) if "--no-optional-locks" in cmd else None) or real(cmd, **kw))
     return calls
 
 
@@ -142,7 +231,7 @@ def test_branch_whose_upstream_was_deleted_is_parked(dev):
     run(dev, "commit", "-qm", "x", "--allow-empty")
     run(dev, "push", "-qu", "origin", "merged-pr")
     run(dev, "push", "-q", "origin", "--delete", "merged-pr")
-    assert d.work_times(dev, time.time()) == [0.0]
+    assert d.work_times(dev, time.time()) == [(0.0, 0.0)]
 
 
 def test_repo_without_a_remote_only_counts_uncommitted_work(dev):
@@ -154,7 +243,7 @@ NOW = 1_800_000_000
 
 
 def state(**repos):
-    return d.summarise([(name, None if hours is None else [NOW - h * HOUR for h in hours])
+    return d.summarise([(name, None if hours is None else [(NOW - h * HOUR,) * 2 for h in hours])
                         for name, hours in repos.items()], NOW)
 
 
